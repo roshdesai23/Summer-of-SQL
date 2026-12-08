@@ -1,0 +1,711 @@
+--- Week 1:
+
+-- 1. Total Values of Transactions by each bank
+SELECT 
+SPLIT_PART(transaction_code,'-',1) as bank,
+SUM(value) as total_value
+FROM pd2023_wk01
+GROUP BY SPLIT_PART(transaction_code,'-',1);
+
+-- 2. Total Values by Bank, Day of the Week and Type of Transaction (Online or In-Person)
+SELECT
+SPLIT_PART(transaction_code,'-',1) as bank,
+CASE 
+WHEN online_or_in_person=1 THEN 'Online'
+WHEN online_or_in_person=2 THEN 'In-Person'
+END as online_in_person,
+DAYNAME(DATE(transaction_date,'dd/MM/yyyy hh24:mi:ss')) as day_of_week,
+SUM(value) as total_value
+FROM pd2023_wk01
+GROUP BY 1,2,3;
+
+-- 3. Total Values by Bank and Customer Code
+SELECT
+SPLIT_PART(transaction_code,'-',1) as bank,
+customer_code,
+SUM(value) as total_value
+FROM pd2023_wk01
+GROUP BY SPLIT_PART(transaction_code,'-',1),
+customer_code;
+
+
+--- Week 2: 
+SELECT 
+transaction_id,
+'GB' || check_digits || swift_code || REPLACE(sort_code,'-','') || account_number as iban
+FROM pd2023_wk02_transactions as T
+INNER JOIN pd2023_wk02_swift_codes as S on T.bank = S.bank
+
+
+--- Week 3:
+WITH CTE AS (
+SELECT 
+CASE 
+WHEN online_or_in_person = 1 THEN 'Online'
+WHEN online_or_in_person = 2 THEN 'In-Person'
+END as online_in_person,
+DATE_PART('quarter',DATE(transaction_date,'dd/MM/yyyy HH24:MI:SS')) as quarter,
+SUM(value) as total_value
+FROM pd2023_wk01
+WHERE SPLIT_PART(transaction_code,'-',1) = 'DSB'
+GROUP BY 1,2
+)
+
+SELECT 
+online_or_in_person,
+REPLACE(T.quarter,'Q','')::int as quarter,
+V.total_value,
+target,
+V.total_value - target as variance_from_target
+FROM pd2023_wk03_targets as T
+UNPIVOT(target FOR quarter IN (Q1,Q2,Q3,Q4))
+INNER JOIN CTE AS V ON T.ONLINE_OR_IN_PERSON = V.online_in_person AND REPLACE(T.quarter,'Q','')::int = V.quarter
+
+
+--- Week 4:
+WITH CTE AS (
+SELECT *, 'pd2023_wk04_january' as tablename FROM pd2023_wk04_january
+
+UNION ALL 
+
+SELECT *, 'pd2023_wk04_february' as tablename FROM pd2023_wk04_february
+
+UNION ALL 
+
+SELECT *, 'pd2023_wk04_march' as tablename FROM pd2023_wk04_march
+
+UNION ALL 
+
+SELECT *, 'pd2023_wk04_april' as tablename FROM pd2023_wk04_april
+
+UNION ALL
+
+SELECT *, 'pd2023_wk04_may' as tablename FROM pd2023_wk04_may
+
+UNION ALL
+
+SELECT *, 'pd2023_wk04_june' as tablename FROM pd2023_wk04_june
+
+UNION ALL
+
+SELECT *, 'pd2023_wk04_july' as tablename FROM pd2023_wk04_july
+
+UNION ALL
+
+SELECT *, 'pd2023_wk04_august' as tablename FROM pd2023_wk04_august
+
+UNION ALL
+
+SELECT *, 'pd2023_wk04_september' as tablename FROM pd2023_wk04_september
+
+UNION ALL
+
+SELECT *, 'pd2023_wk04_october' as tablename FROM pd2023_wk04_october
+
+UNION ALL
+
+SELECT *, 'pd2023_wk04_november' as tablename FROM pd2023_wk04_november
+
+UNION ALL
+
+SELECT *, 'pd2023_wk04_december' as tablename FROM pd2023_wk04_december
+)
+, PRE_PIVOT AS (
+SELECT 
+id,
+date_from_parts(2023,DATE_PART('month',DATE(SPLIT_PART(tablename,'_',3),'MMMM')),joining_day) as joining_date,
+demographic,
+value
+FROM CTE
+)
+,POST_PIVOT AS (
+SELECT 
+id,
+joining_date,
+ethnicity,
+account_type,
+date_of_birth::date as date_of_birth,
+ROW_NUMBER() OVER(PARTITION BY id ORDER BY joining_date ASC) as rn
+FROM PRE_PIVOT
+PIVOT(MAX(value) FOR demographic IN ('Ethnicity','Account Type','Date of Birth')) AS P
+(id,
+joining_date,
+ethnicity,
+account_type,
+date_of_birth)
+)
+SELECT 
+id,
+joining_date,
+account_type,
+date_of_birth,
+ethnicity
+FROM post_pivot
+WHERE rn = 1
+
+
+--- Week 5:
+WITH CTE AS (
+SELECT 
+SPLIT_PART(transaction_code,'-',1) as bank,
+DATENAME('month',DATE(transaction_date,'dd/MM/yyyy hh24:mi:ss')) as month,
+SUM(value) as total_transaction_values,
+RANK() OVER(PARTITION BY MONTHNAME(DATE(transaction_date,'dd/MM/yyyy hh24:mi:ss')) ORDER BY SUM(value) DESC) as rnk
+FROM pd2023_wk01
+GROUP BY SPLIT_PART(transaction_code,'-',1),
+MONTHNAME(DATE(transaction_date,'dd/MM/yyyy hh24:mi:ss'))
+)
+,AVG_RANK AS (
+SELECT 
+bank,
+AVG(rnk) as average_rank_across_all_months
+FROM CTE
+GROUP BY bank
+)
+,AVG_RNK_VALUE AS (
+SELECT 
+rnk,
+AVG(total_transaction_values) as avg_transaction_per_rank
+FROM CTE
+GROUP BY rnk
+)
+SELECT 
+CTE.*,
+average_rank_across_all_months as avg_rank_per_bank,
+avg_transaction_per_rank as avg_transaction_value_per_rank
+FROM CTE
+INNER JOIN AVG_RANK as AR ON AR.bank = CTE.bank
+INNER JOIN AVG_RNK_VALUE as AV ON AV.rnk = CTE.rnk
+
+
+--- Week 6:
+WITH PRE_PIVOT AS (
+SELECT 
+customer_id,
+SPLIT_PART(pivot_columns,'___',1) as device,
+SPLIT_PART(pivot_columns,'___',2) as factor,
+value
+FROM 
+(
+SELECT *
+FROM pd2023_wk06_dsb_customer_survey
+) as src
+UNPIVOT (
+value FOR pivot_columns IN (
+MOBILE_APP___EASE_OF_USE, MOBILE_APP___EASE_OF_ACCESS, MOBILE_APP___NAVIGATION, MOBILE_APP___LIKELIHOOD_TO_RECOMMEND, MOBILE_APP___OVERALL_RATING, ONLINE_INTERFACE___EASE_OF_USE, ONLINE_INTERFACE___EASE_OF_ACCESS, ONLINE_INTERFACE___NAVIGATION, ONLINE_INTERFACE___LIKELIHOOD_TO_RECOMMEND, ONLINE_INTERFACE___OVERALL_RATING
+)) as pvt
+)
+,FORMATTED_DATA AS (
+SELECT *
+FROM PRE_PIVOT
+PIVOT (SUM(value) FOR device IN ('MOBILE_APP','ONLINE_INTERFACE')) as p
+WHERE factor <>'OVERALL_RATING'
+)
+,CATEGORIES AS (
+SELECT 
+customer_id,
+AVG("'MOBILE_APP'") as avg_mobile,
+AVG("'ONLINE_INTERFACE'") as avg_online,
+AVG("'MOBILE_APP'") - AVG("'ONLINE_INTERFACE'") as difference_in_ratings,
+CASE 
+    WHEN AVG("'MOBILE_APP'") - AVG("'ONLINE_INTERFACE'") >= 2 THEN 'Mobile App Superfans'
+    WHEN AVG("'MOBILE_APP'") - AVG("'ONLINE_INTERFACE'") >= 1 THEN 'Mobile App Fans'
+    WHEN AVG("'MOBILE_APP'") - AVG("'ONLINE_INTERFACE'") <= -2 THEN 'Online Interface Superfans'
+    WHEN AVG("'MOBILE_APP'") - AVG("'ONLINE_INTERFACE'") <= -1 THEN 'Online Interface Fans'
+    ELSE 'Neutral'
+END as fan_category
+FROM FORMATTED_DATA
+GROUP BY customer_id
+)
+SELECT 
+fan_category as preference,
+ROUND((COUNT(customer_id) / (SELECT COUNT(customer_id) FROM CATEGORIES))*100,1) as percent_of_customers
+FROM CATEGORIES
+GROUP BY fan_category
+
+
+--- Week 7:
+WITH ACC as (
+SELECT 
+ACCOUNT_NUMBER, 
+ACCOUNT_TYPE, 
+value as ACCOUNT_HOLDER_ID, 
+BALANCE_DATE, 
+BALANCE
+FROM pd2023_wk07_account_information, LATERAL SPLIT_TO_TABLE(account_holder_id,', ')
+WHERE account_holder_id IS NOT NULL
+)
+SELECT 
+D.transaction_id,
+account_to,
+transaction_date,
+value,
+account_number,
+account_type,
+balance_date,
+balance,
+name,
+date_of_birth,
+'0' || contact_number::varchar(20) as contact_number,
+first_line_of_address
+FROM pd2023_wk07_transaction_detail as D
+INNER JOIN pd2023_wk07_transaction_path as P ON D.transaction_id = P.transaction_id
+INNER JOIN ACC on ACC.account_number = P.account_from
+INNER JOIN pd2023_wk07_account_holders as H ON H.account_holder_id = ACC.account_holder_id
+WHERE cancelled_ = 'N'
+AND value > 1000
+AND account_type <> 'Platinum'
+
+
+--- Week 8:
+WITH CTE AS (
+SELECT 1 as file,* FROM pd2023_wk08_01
+
+UNION ALL 
+
+SELECT 2 as file,* FROM pd2023_wk08_02
+
+UNION ALL 
+
+SELECT 3 as file,* FROM pd2023_wk08_03
+
+UNION ALL 
+
+SELECT 4 as file,* FROM pd2023_wk08_04
+
+UNION ALL 
+
+SELECT 5 as file,* FROM pd2023_wk08_05
+
+UNION ALL 
+
+SELECT 6 as file,* FROM pd2023_wk08_06
+
+UNION ALL 
+
+SELECT 7 as file,* FROM pd2023_wk08_07
+
+UNION ALL 
+
+SELECT 8 as file,* FROM pd2023_wk08_08
+
+UNION ALL 
+
+SELECT 9 as file,* FROM pd2023_wk08_09
+
+UNION ALL 
+
+SELECT 10 as file,* FROM pd2023_wk08_10
+
+UNION ALL 
+
+SELECT 11 as file,* FROM pd2023_wk08_11
+
+UNION ALL 
+
+SELECT 12 as file,* FROM pd2023_wk08_12
+)
+,CATEGORIES AS (
+SELECT 
+DATE_FROM_PARTS(2023,file,1) as file_date,
+CASE
+    WHEN 
+    ((SUBSTR(market_cap,2,LENGTH(market_cap)-2))::float *
+    (CASE 
+    WHEN RIGHT(market_cap,1)='B' THEN 1000000000
+    WHEN RIGHT(market_cap,1)='M' THEN 1000000
+    END))<100000000 THEN 'Small' 
+    WHEN 
+    ((SUBSTR(market_cap,2,LENGTH(market_cap)-2))::float *
+    (CASE 
+    WHEN RIGHT(market_cap,1)='B' THEN 1000000000
+    WHEN RIGHT(market_cap,1)='M' THEN 1000000
+    END))<1000000000 THEN 'Medium' 
+    WHEN 
+    ((SUBSTR(market_cap,2,LENGTH(market_cap)-2))::float *
+    (CASE 
+    WHEN RIGHT(market_cap,1)='B' THEN 1000000000
+    WHEN RIGHT(market_cap,1)='M' THEN 1000000
+    END))<100000000000 THEN 'Large'
+    ELSE 'Huge'
+END as market_cap_category,
+CASE 
+WHEN (SUBSTR(purchase_price,2,LENGTH(purchase_price)))::float < 25000 THEN 'Low'
+WHEN (SUBSTR(purchase_price,2,LENGTH(purchase_price)))::float < 50000 THEN 'Medium'
+WHEN (SUBSTR(purchase_price,2,LENGTH(purchase_price)))::float < 75000 THEN 'High'
+WHEN (SUBSTR(purchase_price,2,LENGTH(purchase_price)))::float <= 100000 THEN 'Very High'
+END as price_category,
+*
+FROM CTE
+WHERE market_cap <> 'n/a'
+)
+,RANKED AS (
+SELECT 
+RANK() OVER(PARTITION BY file_date, market_cap_category, price_category ORDER BY (SUBSTR(purchase_price,2,LENGTH(purchase_price)))::float DESC) as rnk,
+*
+FROM CATEGORIES
+)
+SELECT 
+market_cap_category, 
+price_category,
+file_date,
+ticker,
+sector,
+market,
+stock_name,
+market_cap,
+purchase_price,
+rnk as rank
+FROM RANKED 
+WHERE rnk <=5
+
+
+--- Week 9:
+WITH CTE AS (
+SELECT 
+account_to as account_id,
+transaction_date,
+value,
+balance
+FROM pd2023_wk07_transaction_detail as D
+INNER JOIN pd2023_wk07_transaction_path as P on D.transaction_id = P.transaction_id
+INNER JOIN pd2023_wk07_account_information as A on A.account_number = P.account_to
+WHERE cancelled_ <> 'Y'
+AND balance_date = '2023-01-31'
+
+UNION ALL
+
+SELECT 
+account_from as account_id,
+transaction_date,
+value * (-1) as value,
+balance
+FROM pd2023_wk07_transaction_detail as D
+INNER JOIN pd2023_wk07_transaction_path as P on D.transaction_id = P.transaction_id
+INNER JOIN pd2023_wk07_account_information as A on A.account_number = P.account_from
+WHERE cancelled_ <> 'Y'
+AND balance_date = '2023-01-31'
+
+UNION ALL
+
+SELECT 
+account_number as account_id,
+balance_date as transaction_date,
+NULL as value,
+balance
+FROM pd2023_wk07_account_information
+)
+
+SELECT 
+account_id,
+transaction_date,
+value as transcation_value,
+SUM(COALESCE(value,0)) OVER(PARTITION BY account_id ORDER BY transaction_date, value DESC) + balance as balance
+FROM CTE
+ORDER BY account_id, transaction_date, value DESC
+;
+
+
+--- Week 10:
+SET SELECTED_DATE = '2023-02-01';
+
+WITH CTE AS (
+SELECT 
+account_to as account_id,
+transaction_date,
+value,
+balance
+FROM pd2023_wk07_transaction_detail as D
+INNER JOIN pd2023_wk07_transaction_path as P on D.transaction_id = P.transaction_id
+INNER JOIN pd2023_wk07_account_information as A on A.account_number = P.account_to
+WHERE cancelled_ <> 'Y'
+AND balance_date = '2023-01-31'
+
+UNION ALL
+
+SELECT 
+account_from as account_id,
+transaction_date,
+value * (-1) as value,
+balance
+FROM pd2023_wk07_transaction_detail as D
+INNER JOIN pd2023_wk07_transaction_path as P on D.transaction_id = P.transaction_id
+INNER JOIN pd2023_wk07_account_information as A on A.account_number = P.account_from
+WHERE cancelled_ <> 'Y'
+AND balance_date = '2023-01-31'
+
+UNION ALL
+
+SELECT 
+account_number as account_id,
+balance_date as transaction_date,
+NULL as value,
+balance
+FROM pd2023_wk07_account_information
+)
+,WEEK09_OUTPUT as (
+SELECT 
+account_id,
+transaction_date,
+value as transaction_value,
+SUM(COALESCE(value,0)) OVER(PARTITION BY account_id ORDER BY transaction_date, value DESC) + balance as balance
+FROM CTE
+ORDER BY account_id, transaction_date, value DESC
+)
+,DAY_TRANS AS (
+SELECT 
+account_id,
+transaction_date,
+SUM(transaction_value) as transaction_value
+FROM WEEK09_OUTPUT
+GROUP BY account_id,
+transaction_date
+)
+,BALANCE_ORDERED AS (
+SELECT 
+*
+,ROW_NUMBER() OVER(PARTITION BY account_id, transaction_date ORDER BY transaction_value ASC) as rn
+FROM WEEK09_OUTPUT
+)
+,DAILY_SUMMARY AS (
+SELECT 
+B.account_id,
+B.transaction_date,
+T.transaction_value,
+balance
+FROM BALANCE_ORDERED as B
+INNER JOIN DAY_TRANS as T on T.account_id = B.account_id AND T.transaction_date = B.transaction_date
+WHERE rn=1
+)
+,ACCOUNTNUMS AS (
+SELECT DISTINCT 
+account_id 
+FROM DAILY_SUMMARY
+)
+,NUMBERS AS (
+SELECT '2023-01-31'::date as n,
+account_id 
+FROM ACCOUNTNUMS
+
+UNION ALL
+
+SELECT DATEADD('day',1,n),
+account_id
+FROM NUMBERS 
+WHERE n < '2023-02-14'::date
+)
+,DAILY_VIEW AS (
+SELECT 
+N.account_id,
+N.n as transaction_date,
+D.transaction_value,
+D.balance as balance_dontuse,
+B.transaction_date as transaction_date2,
+B.balance,
+DATEDIFF('day',B.transaction_date,N.n) as datediff,
+ROW_NUMBER() OVER(PARTITION BY N.account_id,N.n ORDER BY DATEDIFF('day',B.transaction_date,N.n)) as rn
+FROM NUMBERS as N 
+LEFT JOIN DAILY_SUMMARY as D on N.account_id = D.account_id AND N.n = D.transaction_date
+INNER JOIN BALANCE_ORDERED as B on B.account_id = N.account_id AND B.transaction_date <= N.n
+ORDER BY N.account_id, N.n
+)
+SELECT 
+account_id,
+transaction_date,
+transaction_value,
+balance
+FROM DAILY_VIEW 
+WHERE rn =1
+AND transaction_date = $SELECTED_DATE;
+
+
+--- Week 11:
+WITH CTE AS (
+SELECT 
+*
+,address_long/(180/PI()) as address_long_rads
+,address_lat/(180/PI()) as address_lat_rads
+,branch_long/(180/PI()) as branch_long_rads
+,branch_lat/(180/PI()) as branch_lat_rads
+,branch_long/(180/PI()) - address_long/(180/PI()) as difference_in_long
+FROM pd2023_wk11_dsb_customer_locations
+CROSS JOIN pd2023_wk11_dsb_branches
+)
+,CLOSEST_BRANCH AS (
+SELECT 
+branch
+,branch_long
+,branch_lat
+,ROUND(3963 * acos((sin(address_lat_rads) * sin(branch_lat_rads)) + cos(address_lat_rads) * cos(branch_lat_rads) * cos(difference_in_long)),2) as distance
+,ROW_NUMBER() OVER(PARTITION BY customer ORDER BY distance ASC) as closest_branch
+,ROW_NUMBER() OVER(PARTITION BY branch ORDER BY distance ASC) as customer_priority
+,customer
+,address_long
+,address_lat
+FROM CTE
+)
+SELECT 
+branch
+,branch_long
+,branch_lat
+,distance
+,customer_priority
+,customer
+,address_long
+,address_lat
+FROM CLOSEST_BRANCH
+WHERE closest_branch = 1;
+
+
+--- Week 12:
+WITH YEAR_FILL AS (
+SELECT 
+MAX(year) OVER(ORDER BY row_num) as year,
+date,
+bank_holiday
+FROM pd2023_wk12_uk_bank_holidays
+)
+,BANK_HOLS AS (
+SELECT 
+DATE(date || '-' || year,'DD-Mon-YYYY') as date,
+bank_holiday
+FROM YEAR_FILL
+WHERE date <> ''
+)
+,REPORTING_WITH_FLAG AS (
+SELECT 
+DATE(UK.date,'DD/MM/YYYY') as date,
+DAYNAME(DATE(UK.date,'DD/MM/YYYY')) as weekday,
+CASE 
+WHEN LEFT(DAYNAME(DATE(UK.date,'DD/MM/YYYY')),1) = 'S' OR  BH.bank_holiday IS NOT NULL THEN 'N'
+ELSE 'Y'
+END as reporting_flag,
+new_customers,
+BH.bank_holiday
+FROM pd2023_wk12_new_customers as UK
+LEFT JOIN BANK_HOLS as BH on DATE(UK.date,'DD/MM/YYYY') = BH.date
+)
+,NON_REPORTING_DATES AS (
+SELECT DISTINCT
+date as non_reporting_date
+FROM REPORTING_WITH_FLAG
+WHERE reporting_flag = 'N'
+)
+,REPORTING_LOOKUP AS (
+SELECT 
+non_reporting_date,
+MIN(date) as next_reporting_date
+FROM REPORTING_WITH_FLAG as R
+INNER JOIN NON_REPORTING_DATES as NR on NR.non_reporting_date < R.date
+WHERE reporting_flag = 'Y'
+GROUP BY non_reporting_date
+)
+, UK_REPORTING AS (
+SELECT 
+COALESCE(next_reporting_date,date) as date,
+MONTHNAME(COALESCE(next_reporting_date,date)) || '-' || YEAR(COALESCE(next_reporting_date,date)) as month,
+SUM(new_customers) as new_customers
+FROM REPORTING_WITH_FLAG as R
+LEFT JOIN REPORTING_LOOKUP as L on L.non_reporting_date = R.date
+GROUP BY 1,2 
+)
+,UK_LAST_DAY AS (
+SELECT 
+month,
+MAX(date) as last_date
+FROM UK_REPORTING
+GROUP BY month
+)
+,UK_REPORTING_ADJ AS (
+SELECT 
+CASE 
+WHEN last_date IS NULL THEN MONTHNAME(date) || '-' || YEAR(date)
+ELSE MONTHNAME(DATEADD('month',1,date)) || '-' || YEAR(DATEADD('month',1,date))
+END  as reporting_month,
+date,
+ROW_NUMBER() OVER(PARTITION BY 
+(CASE 
+WHEN last_date IS NULL THEN MONTHNAME(date) || '-' || YEAR(date)
+ELSE MONTHNAME(DATEADD('month',1,date)) || '-' || YEAR(DATEADD('month',1,date))
+END) ORDER BY date
+) as reporting_day,
+new_customers as uk_new_customers
+FROM UK_REPORTING as UK
+LEFT JOIN UK_LAST_DAY as L on UK.date = L.last_date
+WHERE date < '2023-12-31'
+)
+,ROI_DATA AS (
+SELECT 
+reporting_month as roi_reporting_month,
+reporting_day as roi_reporting_day,
+new_customers as roi_new_customers,
+DATE(reporting_date,'DD/MM/YYYY') as roi_reporting_date
+FROM pd2023_wk12_roi_new_customers
+)
+,MATCHING_UK_DATES AS (
+SELECT 
+reporting_month,
+reporting_day,
+date as reporting_date,
+uk_new_customers,
+COALESCE(roi_new_customers,0) as roi_new_customers,
+roi_reporting_month
+FROM UK_REPORTING_ADJ as UK
+LEFT JOIN ROI_DATA as ROI on UK.date = ROI.roi_reporting_date
+)
+,ROI_DATA_ADJ AS (
+SELECT 
+roi_reporting_month,
+roi_reporting_day,
+roi_new_customers,
+roi_reporting_date,
+MIN(UK2.date) as next_uk_date
+FROM ROI_DATA as ROI
+LEFT JOIN UK_REPORTING_ADJ as UK on UK.date = ROI.roi_reporting_date
+LEFT JOIN UK_REPORTING_ADJ as UK2 on UK2.date > ROI.roi_reporting_date
+WHERE UK.date IS NULL
+GROUP BY 
+roi_reporting_month,
+roi_reporting_day,
+roi_new_customers,
+roi_reporting_date
+)
+,COMBINED AS (
+SELECT 
+reporting_month,
+reporting_day,
+date as reporting_date,
+0 as uk_new_customers,
+roi_new_customers,
+roi_reporting_month
+FROM ROI_DATA_ADJ as ROI
+INNER JOIN UK_REPORTING_ADJ as UK on UK.date = ROI.next_uk_date
+
+UNION ALL
+
+SELECT *
+FROM MATCHING_UK_DATES
+)
+SELECT 
+CASE 
+WHEN roi_reporting_month IS NULL THEN 'x'
+WHEN LEFT(reporting_month,3) <> LEFT(roi_reporting_month,3) THEN 'x'
+ELSE '' 
+END as misalignment_flag,
+reporting_month,
+reporting_day,
+reporting_date,
+SUM(uk_new_customers) as uk_new_customers,
+SUM(roi_new_customers) as roi_new_customers,
+roi_reporting_month
+FROM COMBINED
+GROUP BY 
+CASE 
+WHEN roi_reporting_month IS NULL THEN 'x'
+WHEN LEFT(reporting_month,3) <> LEFT(roi_reporting_month,3) THEN 'x'
+ELSE '' 
+END,
+reporting_month,
+reporting_day,
+reporting_date,
+roi_reporting_month;
